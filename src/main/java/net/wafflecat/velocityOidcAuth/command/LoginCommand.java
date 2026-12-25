@@ -91,6 +91,7 @@ public final class LoginCommand implements SimpleCommand {
             return;
         }
 
-        promptService.promptPlayer(player);
+        boolean forceDeviceCode = args.length == 1 && args[0].equalsIgnoreCase("code");
+        promptService.promptPlayer(player, forceDeviceCode);
     }
 }

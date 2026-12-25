@@ -116,55 +116,20 @@ public final class CallbackHttpServer {
                 }
 
                 OidcClient.ExchangeResult exchangeResult = oidcClient.exchangeAndValidate(code, pending.codeVerifier());
-                IDTokenClaimsSet claims = exchangeResult.claims();
-                String identityUsername = claims.getStringClaim(oidcClient.usernameClaim());
-                String mcUsername = pending.minecraftUsername();
-                String identityUUID =  claims.getStringClaim(oidcClient.UUIDClaim());
-                Optional<Player> optPlayer = proxyServer.getPlayer(mcUsername);
-
-                if (identityUUID == null) {
-                    notifyError(pending, "provider did not return a '" + oidcClient.UUIDClaim() + "' claim");
-                    respond(exchange, 200, page("Authentication failed",
+                CompletionResult completion = completeLogin(pending, exchangeResult);
+                switch (completion.status()) {
+                    case MISSING_UUID -> respond(exchange, 200, page("Authentication failed",
                             "The identity provider did not return the expected UUID claim ('"
                                     + escape(oidcClient.UUIDClaim()) + "').", false));
-                    logger.error("OIDC provider didn't return the expected UUID claim!!");
-                    // Ask your admin to check the OIDC scopes/claims.
-                    return;
-                }
-
-                if(sqlDbClient.CheckIfUserIsRegistered(mcUsername))
-                {
-                    if(sqlDbClient.CheckIfOIDCAccMatches(mcUsername, identityUUID))
-                    {
-                        sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
-                        sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
-                        logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
-                        notifySuccessAndConnect(pending, identityUsername);
-
-                        respond(exchange, 200, page("Logged in!",
-                                "Logged in as <b>" + escape(identityUsername) + "</b>. You can close this tab - "
-                                        + "you'll be moved into the server automatically.", true));
-                        logger.info("Logged in - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
-                    } else {
-                        // didn't match -> not correct OIDC account
-                        notifyMismatch(pending, identityUsername);
-                        respond(exchange, 200, page("Wrong " + config.providerName(),
-                                "You authenticated as <b>" + escape(identityUsername) + "</b>, but this Minecraft user is registered to a different " + config.providerName() + ". Go back to Minecraft, "
-                                        + "run <b>/login</b> again and try signing into a different " + config.providerName() + ", or check your Minecraft username", false));
-                        logger.info("Login failed - Account mismatch! - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
-                    }
-
-                } else {
-                    sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
-                    sqlDbClient.RegisterOIDCUser(mcUsername, identityUUID, identityUsername);
-                    sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
-                    logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
-                    notifySuccessAndConnect(pending, identityUsername);
-
-                    respond(exchange, 200, page("Registered User!",
-                            "Registered <b>" + escape(mcUsername) + "</b> to " + config.providerName() + " <b>" + escape(identityUsername) + "</b>. You can close this tab - "
+                    case LOGGED_IN -> respond(exchange, 200, page("Logged in!",
+                            "Logged in as <b>" + escape(completion.identityUsername()) + "</b>. You can close this tab - "
                                     + "you'll be moved into the server automatically.", true));
-                    logger.info("Registered - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
+                    case MISMATCH -> respond(exchange, 200, page("Wrong " + config.providerName(),
+                            "You authenticated as <b>" + escape(completion.identityUsername()) + "</b>, but this Minecraft user is registered to a different " + config.providerName() + ". Go back to Minecraft, "
+                                    + "run <b>/login</b> again and try signing into a different " + config.providerName() + ", or check your Minecraft username", false));
+                    case REGISTERED -> respond(exchange, 200, page("Registered User!",
+                            "Registered <b>" + escape(pending.minecraftUsername()) + "</b> to " + config.providerName() + " <b>" + escape(completion.identityUsername()) + "</b>. You can close this tab - "
+                                    + "you'll be moved into the server automatically.", true));
                 }
 
                 return;
@@ -179,6 +144,45 @@ public final class CallbackHttpServer {
                 exchange.close();
             }
         }
+    }
+
+    public record CompletionResult(Status status, String identityUsername) {
+        public enum Status { LOGGED_IN, REGISTERED, MISMATCH, MISSING_UUID }
+    }
+
+    public CompletionResult completeLogin(PendingAuthorization pending, OidcClient.ExchangeResult exchangeResult) throws Exception {
+        IDTokenClaimsSet claims = exchangeResult.claims();
+        String identityUsername = claims.getStringClaim(oidcClient.usernameClaim());
+        String mcUsername = pending.minecraftUsername();
+        String identityUUID = claims.getStringClaim(oidcClient.UUIDClaim());
+
+        if (identityUUID == null) {
+            notifyError(pending, "provider did not return a '" + oidcClient.UUIDClaim() + "' claim");
+            logger.error("OIDC provider didn't return the expected UUID claim!!");
+            return new CompletionResult(CompletionResult.Status.MISSING_UUID, identityUsername);
+        }
+
+        if (sqlDbClient.CheckIfUserIsRegistered(mcUsername)) {
+            if (sqlDbClient.CheckIfOIDCAccMatches(mcUsername, identityUUID)) {
+                sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
+                sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
+                logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
+                notifySuccessAndConnect(pending, identityUsername);
+                logger.info("Logged in - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
+                return new CompletionResult(CompletionResult.Status.LOGGED_IN, identityUsername);
+            }
+            notifyMismatch(pending, identityUsername);
+            logger.info("Login failed - Account mismatch! - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
+            return new CompletionResult(CompletionResult.Status.MISMATCH, identityUsername);
+        }
+
+        sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
+        sqlDbClient.RegisterOIDCUser(mcUsername, identityUUID, identityUsername);
+        sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
+        logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
+        notifySuccessAndConnect(pending, identityUsername);
+        logger.info("Registered - {}: {} | Minecraft username: {}", config.providerName(), identityUsername, mcUsername);
+        return new CompletionResult(CompletionResult.Status.REGISTERED, identityUsername);
     }
 
     private void notifySuccessAndConnect(PendingAuthorization pending, String OIDCUsername) {

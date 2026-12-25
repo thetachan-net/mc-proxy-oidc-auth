@@ -152,6 +152,9 @@ public class VelocityOidcAuthPlugin {
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        if (promptService != null) {
+            promptService.shutdown();
+        }
         if (callbackHttpServer != null) {
             callbackHttpServer.stop();
         }
