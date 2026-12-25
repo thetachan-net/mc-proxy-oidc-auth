@@ -106,6 +106,8 @@ public class SqlDbClient {
                 logger.info("Database tables already exist");
             }
 
+            statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + config.DBTablesPrefix() + "_oidcGroups (mcUsername VARCHAR(255) PRIMARY KEY, oidc_groups TEXT NOT NULL)");
+
             resultSet.close();
             statement.close();
         } catch (Exception e) {
@@ -337,6 +339,24 @@ public class SqlDbClient {
         }
     }
 
+    public void SaveOIDCGroups(String mcUsername, List<String> groups)
+    {
+        CheckIfConnectionIsValid();
+        try {
+            String joined = groups == null ? "" : String.join("\n", groups);
+            String query = "INSERT INTO " + config.DBTablesPrefix() + "_oidcGroups (mcUsername, oidc_groups) VALUES (?, ?) "
+                    + "ON DUPLICATE KEY UPDATE oidc_groups = VALUES(oidc_groups)";
+            try (PreparedStatement statement = DBConnection.prepareStatement(query)) {
+                statement.setString(1, mcUsername);
+                statement.setString(2, joined);
+                statement.executeUpdate();
+            }
+        }
+        catch (Exception e) {
+            logger.warn("Failed to save OIDC groups for '{}': {}", mcUsername, e.getMessage());
+        }
+    }
+
     public void RegisterOIDCUser(String mcUsername, String oidc_uuid, String oidc_username)
     {
         CheckIfConnectionIsValid();
@@ -413,6 +433,14 @@ public class SqlDbClient {
                 statement = DBConnection.prepareStatement(query);
                 statement.setString(1, mcUsername);
                 statement.executeUpdate();
+
+                if(!usesPassword) {
+                    try (PreparedStatement groupStmt = DBConnection.prepareStatement(
+                            "DELETE FROM " + config.DBTablesPrefix() + "_oidcGroups WHERE mcUsername = ?")) {
+                        groupStmt.setString(1, mcUsername);
+                        groupStmt.executeUpdate();
+                    }
+                }
 
                 statement.close();
                 return true;

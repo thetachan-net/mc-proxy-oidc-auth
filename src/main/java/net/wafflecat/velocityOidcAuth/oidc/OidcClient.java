@@ -21,16 +21,21 @@ import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.openid.connect.sdk.AuthenticationRequest;
 import com.nimbusds.openid.connect.sdk.OIDCTokenResponse;
 import com.nimbusds.openid.connect.sdk.OIDCTokenResponseParser;
+import com.nimbusds.openid.connect.sdk.UserInfoRequest;
+import com.nimbusds.openid.connect.sdk.UserInfoResponse;
+import com.nimbusds.openid.connect.sdk.UserInfoSuccessResponse;
+import com.nimbusds.openid.connect.sdk.claims.IDTokenClaimsSet;
+import com.nimbusds.openid.connect.sdk.claims.UserInfo;
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata;
 import com.nimbusds.openid.connect.sdk.token.OIDCTokens;
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator;
-import com.nimbusds.openid.connect.sdk.claims.IDTokenClaimsSet;
 import net.wafflecat.velocityOidcAuth.VelocityOidcAuthPlugin;
 import net.wafflecat.velocityOidcAuth.config.PluginConfig;
 import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -95,8 +100,8 @@ public final class OidcClient {
     }
 
      // Exchanges an authorization code for tokens and validates the ID token.
-     // return the validated claim set from the ID token.
-    public IDTokenClaimsSet exchangeAndValidate(String code, String codeVerifierValue) throws Exception {
+     // Also extracts the 'groups' claim from the ID token or UserInfo endpoint.
+    public ExchangeResult exchangeAndValidate(String code, String codeVerifierValue) throws Exception {
         AuthorizationCodeGrant grant = new AuthorizationCodeGrant(
                 new AuthorizationCode(code),
                 URI.create(config.redirectUri().toString()),
@@ -129,7 +134,64 @@ public final class OidcClient {
 
         // Validates issuer, audience, signature (via the provider's published
         // JWKS), and expiry/issued-at.
-        return idTokenValidator.validate(idToken, null);
+        IDTokenClaimsSet claims = idTokenValidator.validate(idToken, null);
+        List<String> groups = extractGroups(claims.getStringListClaim("groups"));
+        if (groups.isEmpty() && tokens.getBearerAccessToken() != null && metadata.getUserInfoEndpointURI() != null) {
+            groups = fetchGroupsFromUserInfo(tokens.getBearerAccessToken());
+        }
+        return new ExchangeResult(claims, groups);
+    }
+
+    private List<String> fetchGroupsFromUserInfo(com.nimbusds.oauth2.sdk.token.BearerAccessToken accessToken) {
+        try {
+            HTTPResponse response = new UserInfoRequest(metadata.getUserInfoEndpointURI(), accessToken)
+                    .toHTTPRequest()
+                    .send();
+            UserInfoResponse userInfoResponse = UserInfoResponse.parse(response);
+            if (!userInfoResponse.indicatesSuccess()) {
+                logger.warn("UserInfo endpoint returned error: {}", userInfoResponse.toErrorResponse().getErrorObject());
+                return List.of();
+            }
+            UserInfo userInfo = ((UserInfoSuccessResponse) userInfoResponse).getUserInfo();
+            return extractGroups(userInfo.getStringListClaim("groups"));
+        } catch (Exception e) {
+            logger.warn("Failed to fetch groups from UserInfo endpoint: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static List<String> extractGroups(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>(raw.size());
+        for (String g : raw) {
+            if (g != null) {
+                String trimmed = g.replace("\r", "").replace("\n", "").trim();
+                if (!trimmed.isEmpty()) {
+                    result.add(trimmed);
+                }
+            }
+        }
+        return result;
+    }
+
+    public static final class ExchangeResult {
+        private final IDTokenClaimsSet claims;
+        private final List<String> groups;
+
+        ExchangeResult(IDTokenClaimsSet claims, List<String> groups) {
+            this.claims = claims;
+            this.groups = groups;
+        }
+
+        public IDTokenClaimsSet claims() {
+            return claims;
+        }
+
+        public List<String> groups() {
+            return groups;
+        }
     }
 
     public String usernameClaim() {

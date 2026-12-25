@@ -115,7 +115,8 @@ public final class CallbackHttpServer {
                     return;
                 }
 
-                IDTokenClaimsSet claims = oidcClient.exchangeAndValidate(code, pending.codeVerifier());
+                OidcClient.ExchangeResult exchangeResult = oidcClient.exchangeAndValidate(code, pending.codeVerifier());
+                IDTokenClaimsSet claims = exchangeResult.claims();
                 String identityUsername = claims.getStringClaim(oidcClient.usernameClaim());
                 String mcUsername = pending.minecraftUsername();
                 String identityUUID =  claims.getStringClaim(oidcClient.UUIDClaim());
@@ -136,6 +137,8 @@ public final class CallbackHttpServer {
                     if(sqlDbClient.CheckIfOIDCAccMatches(mcUsername, identityUUID))
                     {
                         sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
+                        sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
+                        logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
                         notifySuccessAndConnect(pending, identityUsername);
 
                         respond(exchange, 200, page("Logged in!",
@@ -154,6 +157,8 @@ public final class CallbackHttpServer {
                 } else {
                     sessionCache.markAuthenticated(mcUsername, pending.deviceFingerprint());
                     sqlDbClient.RegisterOIDCUser(mcUsername, identityUUID, identityUsername);
+                    sqlDbClient.SaveOIDCGroups(mcUsername, exchangeResult.groups());
+                    logger.info("Synced OIDC groups for '{}': {}", mcUsername, exchangeResult.groups());
                     notifySuccessAndConnect(pending, identityUsername);
 
                     respond(exchange, 200, page("Registered User!",
