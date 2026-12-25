@@ -57,7 +57,12 @@ public final class OidcClient {
         this.metadata = OIDCProviderMetadata.resolve(issuer);
 
         List<JWSAlgorithm> supported = metadata.getIDTokenJWSAlgs();
-        JWSAlgorithm alg = (supported != null && !supported.isEmpty()) ? supported.get(0) : JWSAlgorithm.RS256;
+        JWSAlgorithm alg;
+        if (supported == null || supported.isEmpty() || supported.contains(JWSAlgorithm.RS256)) {
+            alg = JWSAlgorithm.RS256;
+        } else {
+            alg = supported.get(0);
+        }
 
         this.idTokenValidator = new IDTokenValidator(
                 metadata.getIssuer(),
@@ -66,8 +71,8 @@ public final class OidcClient {
                 metadata.getJWKSetURI().toURL()
         );
 
-        logger.info("Resolved OIDC provider metadata for issuer {} (authorization_endpoint={}, token_endpoint={})",
-                issuer.getValue(), metadata.getAuthorizationEndpointURI(), metadata.getTokenEndpointURI());
+        logger.info("Resolved OIDC provider metadata for issuer {} (authorization_endpoint={}, token_endpoint={}, id_token_alg={})",
+                issuer.getValue(), metadata.getAuthorizationEndpointURI(), metadata.getTokenEndpointURI(), alg.getName());
     }
 
      // Builds the URL the player's browser should be sent to, and the PKCE
