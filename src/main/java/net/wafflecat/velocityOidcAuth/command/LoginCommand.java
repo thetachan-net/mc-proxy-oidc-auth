@@ -49,6 +49,18 @@ public final class LoginCommand implements SimpleCommand {
         String fingerprint = DeviceFingerprint.compute(player);
         String mcUsername = player.getUsername();
         if (sessionCache.isAuthenticated(player)) {
+            String currentServer = player.getCurrentServer()
+                    .map(sc -> sc.getServerInfo().getName())
+                    .orElse("");
+            if (currentServer.equals(config.limboServerName())) {
+                String targetName = sessionCache.resolveTargetServer(player.getUniqueId());
+                Optional<RegisteredServer> target = proxyServer.getServer(targetName);
+                if (target.isPresent()) {
+                    player.sendMessage(MiniMessage.miniMessage().deserialize(config.messageValidSession()));
+                    player.createConnectionRequest(target.get()).connect();
+                    return;
+                }
+            }
             player.sendMessage(MiniMessage.miniMessage().deserialize(config.messageAlreadyAuthenticated()));
             return;
         }
@@ -71,9 +83,12 @@ public final class LoginCommand implements SimpleCommand {
             {
                 // password auth passed
                 sessionCache.markAuthenticated(mcUsername, fingerprint);
-                String desiredServerName = sessionCache.getDesiredServer(player.getUniqueId());
-                String targetName = desiredServerName != null ? desiredServerName : config.fallbackTargetServerName();
+                String targetName = sessionCache.resolveTargetServer(player.getUniqueId());
                 Optional<RegisteredServer> target = proxyServer.getServer(targetName);
+                if (target.isEmpty()) {
+                    logger.warn("Target server '{}' for '{}' does not exist", targetName, player.getUsername());
+                    return;
+                }
                 player.createConnectionRequest(target.get()).connect().whenComplete((result, throwable) -> {
                     if (throwable != null) {
                         logger.warn("Failed to connect {} to {} after authentication", player.getUsername(), targetName, throwable);

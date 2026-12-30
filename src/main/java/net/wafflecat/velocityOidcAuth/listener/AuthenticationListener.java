@@ -94,10 +94,32 @@ public final class AuthenticationListener {
 
         if (sessionCache.isAuthenticated(player)) {
             sessionCache.refreshAuthenticated(player.getUsername());
-            if(event.getPreviousServer() == null) {
+            String serverName = server.getServerInfo().getName();
+            if (event.getPreviousServer() == null) {
                 player.sendMessage(MiniMessage.miniMessage().deserialize(config.messageValidSession()));
             }
-            logger.info("Connected '{}' to server '{}' ", player.getUsername(), server.getServerInfo().getName());
+            if (serverName.equals(config.limboServerName())) {
+                String targetName = sessionCache.resolveTargetServer(player.getUniqueId());
+                if (!targetName.equals(config.limboServerName())) {
+                    Optional<RegisteredServer> target = proxyServer.getServer(targetName);
+                    if (target.isPresent()) {
+                        logger.info("Player '{}' is authenticated in limbo '{}', forwarding to '{}'",
+                                player.getUsername(), serverName, targetName);
+                        player.createConnectionRequest(target.get()).connect().whenComplete((result, throwable) -> {
+                            if (throwable != null) {
+                                logger.warn("Failed to forward authenticated player {} from {} to {}",
+                                        player.getUsername(), serverName, targetName, throwable);
+                            } else if (!result.isSuccessful()) {
+                                logger.warn("Forwarding authenticated player {} from {} to {} was not successful: {}",
+                                        player.getUsername(), serverName, targetName, result.getReasonComponent().orElse(null));
+                            }
+                        });
+                        return;
+                    }
+                    logger.warn("Target server '{}' for authenticated player '{}' does not exist", targetName, player.getUsername());
+                }
+            }
+            logger.info("Connected '{}' to server '{}' ", player.getUsername(), serverName);
             return;
         }
         if(sqlDbClient.AddUserToKnownIfNew(player.getUsername(), false)) {

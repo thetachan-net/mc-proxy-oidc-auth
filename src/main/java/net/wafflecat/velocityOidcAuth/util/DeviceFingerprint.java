@@ -75,7 +75,8 @@ public final class DeviceFingerprint {
         if (player.getPlayerSettings().getViewDistance() != 0) {
             viewDistance = player.getPlayerSettings().getViewDistance();
         }
-        raw.append("viewdistance=").append(viewDistance);
+        // ViewDistance is excluded from the hash because Geyser initially reports a placeholder
+        // value (e.g. 2) before updating to the client's actual distance (e.g. 8).
 
         int skinParts = 0;
         if (player.getPlayerSettings().getSkinParts().hashCode() != 0) {
@@ -88,7 +89,7 @@ public final class DeviceFingerprint {
         logger.info("  Locale: {}", locale);
         logger.info("  ClientBrand: {}", clientBrand);
         logger.info("  ModInfo: {}", modInfo);
-        logger.info("  ViewDistance: {}", viewDistance);
+        logger.info("  ViewDistance: {} (ignored)", viewDistance);
         logger.info("  SkinParts: {}", skinParts);
 
         return sha256Hex(raw.toString());

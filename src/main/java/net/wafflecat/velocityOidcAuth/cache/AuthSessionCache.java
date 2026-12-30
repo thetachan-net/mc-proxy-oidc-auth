@@ -32,11 +32,12 @@ public final class AuthSessionCache {
     private final SecureRandom random;
     private final Key tokenKey = Key.key("oidcauth", "session_token");
     private final Map<String, CompletableFuture<byte[]>> cookieRequests = new ConcurrentHashMap<>();
+    private final PluginConfig config;
     private final Logger logger;
     private final ProxyServer proxyServer;
 
     public AuthSessionCache(VelocityOidcAuthPlugin plugin) {
-        PluginConfig config = plugin.getConfig();
+        this.config = plugin.getConfig();
         this.logger = plugin.getLogger();
         this.proxyServer = plugin.getProxyServer();
         this.pendingByState = Caffeine.newBuilder()
@@ -155,13 +156,23 @@ public final class AuthSessionCache {
     }
 
     public CompletableFuture<byte[]> getCookieAsync(Player player) {
-        CompletableFuture<byte[]> futureToken = new CompletableFuture<>();
-        cookieRequests.put(player.getUsername(), futureToken);
-        player.requestCookie(tokenKey);
-        futureToken.orTimeout(2, TimeUnit.SECONDS)
-                .whenComplete( (result, exception) -> {
-                    cookieRequests.remove(player.getUsername());
-                });
+        String username = player.getUsername();
+        @SuppressWarnings("unchecked")
+        CompletableFuture<byte[]>[] created = new CompletableFuture[1];
+        CompletableFuture<byte[]> futureToken = cookieRequests.compute(username, (key, existing) -> {
+            if (existing != null && !existing.isDone()) {
+                return existing;
+            }
+            CompletableFuture<byte[]> fresh = new CompletableFuture<>();
+            created[0] = fresh;
+            return fresh;
+        });
+        if (created[0] != null) {
+            CompletableFuture<byte[]> fresh = created[0];
+            player.requestCookie(tokenKey);
+            fresh.orTimeout(2, TimeUnit.SECONDS)
+                    .whenComplete((result, exception) -> cookieRequests.remove(username, fresh));
+        }
         return futureToken;
     }
 
@@ -202,11 +213,22 @@ public final class AuthSessionCache {
     }
 
     public void rememberDesiredServer(UUID playerUuid, String serverName) {
+        if (serverName == null || serverName.equals(config.limboServerName())) {
+            return;
+        }
         desiredServerByUuid.put(playerUuid, serverName);
     }
 
     public String getDesiredServer(UUID playerUuid) {
         return desiredServerByUuid.getIfPresent(playerUuid);
+    }
+
+    public String resolveTargetServer(UUID playerUuid) {
+        String desired = getDesiredServer(playerUuid);
+        if (desired == null || desired.equals(config.limboServerName())) {
+            return config.fallbackTargetServerName();
+        }
+        return desired;
     }
 
 

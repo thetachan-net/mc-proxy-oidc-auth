@@ -199,10 +199,13 @@ public final class CallbackHttpServer {
         Player player = playerOpt.get();
         player.sendMessage(MiniMessage.miniMessage().deserialize(config.messageAuthSuccess()));
 
-        String desiredServerName = sessionCache.getDesiredServer(pending.minecraftUuid());
-        String targetName = desiredServerName != null ? desiredServerName : config.fallbackTargetServerName();
+        String targetName = sessionCache.resolveTargetServer(pending.minecraftUuid());
 
         Optional<RegisteredServer> target = proxyServer.getServer(targetName);
+        if (target.isEmpty()) {
+            logger.warn("Target server '{}' for '{}' does not exist", targetName, player.getUsername());
+            return;
+        }
 
         player.createConnectionRequest(target.get()).connect().whenComplete((result, throwable) -> {
             if (throwable != null) {

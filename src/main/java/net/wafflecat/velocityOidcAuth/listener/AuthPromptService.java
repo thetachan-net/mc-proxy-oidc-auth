@@ -5,6 +5,7 @@ import com.nimbusds.oauth2.sdk.device.DeviceCode;
 import com.nimbusds.oauth2.sdk.id.State;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.event.HoverEvent;
@@ -23,6 +24,7 @@ import net.wafflecat.velocityOidcAuth.util.DeviceFingerprint;
 import org.slf4j.Logger;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -217,8 +219,37 @@ public final class AuthPromptService {
             return;
         }
         Player online = proxyServer.getPlayer(playerId).orElse(null);
-        if (online == null || !online.isActive() || sessionCache.isAuthenticated(online)) {
+        if (online == null || !online.isActive()) {
             activePolls.remove(playerId, cancelled);
+            return;
+        }
+        if (sessionCache.isAuthenticated(online)) {
+            activePolls.remove(playerId, cancelled);
+            String currentServer = online.getCurrentServer()
+                    .map(sc -> sc.getServerInfo().getName())
+                    .orElse("");
+            if (currentServer.equals(config.limboServerName())) {
+                String targetName = sessionCache.resolveTargetServer(playerId);
+                if (!targetName.equals(config.limboServerName())) {
+                    Optional<RegisteredServer> target = proxyServer.getServer(targetName);
+                    if (target.isPresent()) {
+                        online.sendMessage(MiniMessage.miniMessage().deserialize(config.messageValidSession()));
+                        logger.info("Player '{}' became authenticated during device poll in limbo, forwarding to '{}'",
+                                online.getUsername(), targetName);
+                        online.createConnectionRequest(target.get()).connect().whenComplete((result, throwable) -> {
+                            if (throwable != null) {
+                                logger.warn("Failed to forward {} to {} after poll detected authentication",
+                                        online.getUsername(), targetName, throwable);
+                            } else if (!result.isSuccessful()) {
+                                logger.warn("Forwarding {} to {} after poll detected authentication was not successful: {}",
+                                        online.getUsername(), targetName, result.getReasonComponent().orElse(null));
+                            }
+                        });
+                    } else {
+                        logger.warn("Target server '{}' for '{}' does not exist", targetName, online.getUsername());
+                    }
+                }
+            }
             return;
         }
         if (System.currentTimeMillis() >= deadlineMillis) {
